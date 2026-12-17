@@ -3,6 +3,30 @@
 #  Version final: XPath + nombre exacto, maxima velocidad
 # ============================================================
 
+# ------------------------------------------------------------
+#  Elevacion automatica
+#  Aunque la cuenta sea de administrador, Windows (UAC) ejecuta
+#  los programas sin privilegios elevados, y sin ellos no se puede
+#  leer el log de Seguridad. Si no estamos elevados, el script se
+#  vuelve a abrir pidiendo "Ejecutar como administrador".
+# ------------------------------------------------------------
+$Identidad = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+$EsAdmin   = $Identidad.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $EsAdmin) {
+    try {
+        Start-Process -FilePath 'powershell.exe' `
+            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") `
+            -WorkingDirectory $PSScriptRoot `
+            -Verb RunAs -ErrorAction Stop
+    } catch {
+        Write-Host "Se cancelo la solicitud de permisos de administrador." -ForegroundColor Red
+        Write-Host "El script necesita permisos elevados para leer el log de Seguridad." -ForegroundColor Red
+        Read-Host "Presione Enter para salir"
+    }
+    exit
+}
+
 Add-Type -AssemblyName Microsoft.VisualBasic
 Add-Type -AssemblyName PresentationFramework
 
@@ -73,7 +97,8 @@ try {
             "Exportar resultados"
         )
         if ($Exportar -eq [Microsoft.VisualBasic.MsgBoxResult]::Yes) {
-            $Archivo = ".\sesiones_${User}_$(Get-Date -Format 'yyyyMMdd_HHmm').csv"
+            # Se guarda junto al script (al elevar, la carpeta actual puede ser C:\Windows\System32)
+            $Archivo = Join-Path $PSScriptRoot "sesiones_${User}_$(Get-Date -Format 'yyyyMMdd_HHmm').csv"
             $Eventos | Export-Csv -Path $Archivo -NoTypeInformation -Encoding UTF8
             Write-Host "Exportado en: $Archivo" -ForegroundColor Green
             [System.Windows.MessageBox]::Show("Archivo guardado en:`n$Archivo", "Exportacion exitosa")
