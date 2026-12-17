@@ -69,15 +69,22 @@ try {
 ]
 "@
 
+    # Los eventos 4624 (entrada) y 4634 (salida) guardan sus campos en distinto
+    # orden, por eso se leen por NOMBRE desde el XML del evento y no por posicion.
     $Eventos = Get-WinEvent -LogName Security -FilterXPath $XPath -ErrorAction Stop |
-        Select-Object TimeCreated,
-            @{Name='Accion';     Expression={ if ($_.Id -eq 4624) { 'ENTRADA' } else { 'SALIDA' } }},
-            @{Name='Usuario';    Expression={ $_.Properties[5].Value }},
-            @{Name='Dominio';    Expression={ $_.Properties[6].Value }},
-            @{Name='Tipo_Logon'; Expression={ $_.Properties[8].Value }},
-            @{Name='IP_Origen';  Expression={
-                if ($_.Id -eq 4624) { $_.Properties[18].Value } else { 'N/A' }
-            }}
+        ForEach-Object {
+            $Datos = @{}
+            foreach ($d in ([xml]$_.ToXml()).Event.EventData.Data) { $Datos[$d.Name] = $d.'#text' }
+
+            [PSCustomObject]@{
+                TimeCreated = $_.TimeCreated
+                Accion      = if ($_.Id -eq 4624) { 'ENTRADA' } else { 'SALIDA' }
+                Usuario     = $Datos['TargetUserName']
+                Dominio     = $Datos['TargetDomainName']
+                Tipo_Logon  = $Datos['LogonType']
+                IP_Origen   = if ($_.Id -eq 4624) { $Datos['IpAddress'] } else { 'N/A' }
+            }
+        }
 
     if (-not $Eventos) {
         [System.Windows.MessageBox]::Show(
