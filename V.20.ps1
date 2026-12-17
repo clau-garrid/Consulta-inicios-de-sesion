@@ -13,6 +13,13 @@
 $Identidad = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 $EsAdmin   = $Identidad.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
+if (-not $EsAdmin -and -not $PSCommandPath) {
+    # Ejecutado desde un link (iex ... DownloadString): no hay archivo que reabrir elevado.
+    Write-Host "Este script necesita permisos de administrador para leer el log de Seguridad." -ForegroundColor Red
+    Write-Host "Abra PowerShell con 'Ejecutar como administrador' y vuelva a pegar el comando." -ForegroundColor Yellow
+    return
+}
+
 if (-not $EsAdmin) {
     try {
         Start-Process -FilePath 'powershell.exe' `
@@ -37,7 +44,7 @@ $User = [Microsoft.VisualBasic.Interaction]::InputBox(
     "Buscador de Sesiones",
     "Administrador"
 )
-if ([string]::IsNullOrWhiteSpace($User)) { exit }
+if ([string]::IsNullOrWhiteSpace($User)) { return }
 
 $DaysInput = [Microsoft.VisualBasic.Interaction]::InputBox(
     "Dias hacia atras (1-365):",
@@ -69,15 +76,22 @@ try {
 ]
 "@
 
+    # Los eventos 4624 (entrada) y 4634 (salida) guardan sus campos en distinto
+    # orden, por eso se leen por NOMBRE desde el XML del evento y no por posicion.
     $Eventos = Get-WinEvent -LogName Security -FilterXPath $XPath -ErrorAction Stop |
-        Select-Object TimeCreated,
-            @{Name='Accion';     Expression={ if ($_.Id -eq 4624) { 'ENTRADA' } else { 'SALIDA' } }},
-            @{Name='Usuario';    Expression={ $_.Properties[5].Value }},
-            @{Name='Dominio';    Expression={ $_.Properties[6].Value }},
-            @{Name='Tipo_Logon'; Expression={ $_.Properties[8].Value }},
-            @{Name='IP_Origen';  Expression={
-                if ($_.Id -eq 4624) { $_.Properties[18].Value } else { 'N/A' }
-            }}
+        ForEach-Object {
+            $Datos = @{}
+            foreach ($d in ([xml]$_.ToXml()).Event.EventData.Data) { $Datos[$d.Name] = $d.'#text' }
+
+            [PSCustomObject]@{
+                TimeCreated = $_.TimeCreated
+                Accion      = if ($_.Id -eq 4624) { 'ENTRADA' } else { 'SALIDA' }
+                Usuario     = $Datos['TargetUserName']
+                Dominio     = $Datos['TargetDomainName']
+                Tipo_Logon  = $Datos['LogonType']
+                IP_Origen   = if ($_.Id -eq 4624) { $Datos['IpAddress'] } else { 'N/A' }
+            }
+        }
 
     if (-not $Eventos) {
         [System.Windows.MessageBox]::Show(
@@ -97,8 +111,9 @@ try {
             "Exportar resultados"
         )
         if ($Exportar -eq [Microsoft.VisualBasic.MsgBoxResult]::Yes) {
-            # Se guarda junto al script (al elevar, la carpeta actual puede ser C:\Windows\System32)
-            $Archivo = Join-Path $PSScriptRoot "sesiones_${User}_$(Get-Date -Format 'yyyyMMdd_HHmm').csv"
+            # Junto al script si es un archivo; en Documentos si se ejecuto desde un link
+            $Carpeta = if ($PSScriptRoot) { $PSScriptRoot } else { [Environment]::GetFolderPath('MyDocuments') }
+            $Archivo = Join-Path $Carpeta "sesiones_${User}_$(Get-Date -Format 'yyyyMMdd_HHmm').csv"
             $Eventos | Export-Csv -Path $Archivo -NoTypeInformation -Encoding UTF8
             Write-Host "Exportado en: $Archivo" -ForegroundColor Green
             [System.Windows.MessageBox]::Show("Archivo guardado en:`n$Archivo", "Exportacion exitosa")
